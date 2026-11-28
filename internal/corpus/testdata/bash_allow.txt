@@ -218,7 +218,7 @@ pnpm run build
 pnpm start
 pnpm test
 pnpm install
-cd /tmp && npm install
+cd /private/tmp/claude-501/x && npm install
 
 # --- gh read-only outer subcommands (note: 'gh pr merge' is not safe but is gated by LLM tier 4 / user prompt) ---
 gh pr
@@ -283,19 +283,20 @@ git restore path/to/file.go
 git restore --source=main path/to/file.go
 
 # --- cd-prefixed compound commands (subagent patterns) ---
-cd /tmp && git status
+# cd counts only into ~/Documents/code, ~/.fleetctl or /tmp (/private/tmp).
+cd /tmp/claude-501/x && git status
 cd /Users/robin/Documents/code/ai-site-gen && git log --oneline -5
-cd /tmp/repo && git diff HEAD
-cd /tmp && git log --oneline -5 && echo "---" && git show HEAD
-cd /tmp && ls -la
-cd /tmp && cat file.txt
-cd /tmp && echo hello
-cd /tmp && git log --oneline | head -5
-cd /tmp && git show abc123 --stat | head -10
-cd /tmp && ls -la | grep foo
-cd /tmp && git log --oneline | wc -l
+cd /tmp/claude-501/repo && git diff HEAD
+cd /tmp/claude-501/x && git log --oneline -5 && echo "---" && git show HEAD
+cd /tmp/claude-501/x && ls -la
+cd /tmp/claude-501/x && cat file.txt
+cd /tmp/claude-501/x && echo hello
+cd /tmp/claude-501/x && git log --oneline | head -5
+cd /tmp/claude-501/x && git show abc123 --stat | head -10
+cd /tmp/claude-501/x && ls -la | grep foo
+cd /tmp/claude-501/x && git log --oneline | wc -l
 cd /Users/robin/Documents/code/ai-site-gen && git log --oneline -5 && echo "---" && git show e48ecd1 --stat | head -10
-cd /tmp && gh pr list
+cd /tmp/claude-501/x && gh pr list
 cd /Users/robin/Documents/code/cto-as-a-service && git log --oneline --since="2026-06-20" 2>/dev/null | head -20
 cd /Users/robin/Documents/code/ai-site-gen && gcloud builds list --project=content-gen-484211 --limit=5 2>/dev/null | head -20
 
@@ -424,3 +425,53 @@ ruby /private/tmp/claude-501/scratchpad/transform.rb
 # --- always-ask rule must not fire: read-only builds verbs ---
 gcloud builds list --project=p --region=europe-west4
 git commit -m "docs: mention gcloud builds cancel policy"
+
+# --- tier 2 compound: every && / ; / newline segment safe on its own ---
+# Shapes taken from a week of decision-log prompts, paths anonymised.
+# A segment is a cd into ~/Documents/code, ~/.fleetctl or /tmp (either
+# spelling), a harmless literal assignment, or a command a tier 2 rule allows
+# by itself. Literal values are substituted for $NAME in later segments.
+cd ~/Documents/code/example-repo && git fetch -q origin && git log --oneline -5 origin/main
+cd ~/Documents/code/example-repo; git status --short; git diff --stat
+cd ~/.fleetctl/runs/20261101-000000-example/worktree && git status --short | head -3 && git log --oneline -3
+cd /private/tmp/claude-501/wt-example && gofmt -l internal 2>/dev/null; go vet ./... && go test ./internal/... 2>&1 | tail -20
+cd /tmp/claude-501/wt-example && git log --oneline -3 && git diff origin/main --stat
+cd ~/Documents/code/example-repo && cd web && npm run build 2>&1 | tail -5
+cd ~/Documents/code/example-repo 2>/dev/null && git status
+cd ~/Documents/code/example-repo⏎git status --short⏎git log --oneline -3
+S=/private/tmp/claude-501/-Users-example/00000000-0000-4000-8000-000000000000/scratchpad; cd $S && ls -la && jq '.items | length' "$S/out.json"
+S=/private/tmp/claude-501/example/scratchpad; tail -20 $S/build.log; grep -c FAIL "${S}/test.log"
+R=taufinity/example; gh pr view 12 --repo $R --json state,mergeable; gh pr checks 12 --repo $R
+WT=/private/tmp/claude-501/example-wt; B=feat/example; cd $WT && git log --oneline -1 $B; git worktree list
+export GOFLAGS=-p=2; cd ~/Documents/code/example-repo && go test ./... 2>&1 | tail -5
+GOFLAGS=-p=2 go vet ./... && GOFLAGS=-p=2 go test -count=1 ./internal/... 2>&1 | tail -3
+export PATH="/opt/homebrew/bin:$HOME/go/bin:$PATH"; cd ~/Documents/code/example-repo && go build ./...
+export PATH=/opt/homebrew/bin:/usr/local/bin:$PATH; cd ~/Documents/code/example && git status --short
+GOCACHE=/private/tmp/claude-501/gocache-example go build ./... && echo BUILD_OK
+
+# --- heredoc write into the scratch tree (single-quoted marker, one > or >>) ---
+cat > /private/tmp/claude-501/example/scratchpad/notes.md <<'EOF'⏎# notes⏎a literal $HOME and `id` stay text⏎EOF
+cat >> /tmp/claude-501/example/body.md <<'EOF'⏎one more line⏎EOF
+cat > /private/tmp/claude-501/example/task.yaml <<'YAML'⏎name: example⏎steps: []⏎YAML
+
+# --- loops: bodies are checked call by call; literal for-loops unrolled ---
+until [ -s /private/tmp/claude-501/example/task.output ]; do sleep 20; done; cat /private/tmp/claude-501/example/task.output
+until grep -q '^exit' /private/tmp/claude-501/example/checks.log 2>/dev/null; do sleep 10; done; tail -5 /private/tmp/claude-501/example/checks.log
+cd ~/Documents/code/example && for p in 616 640; do grep -c TODO /private/tmp/claude-501/pr$p.diff; done; git log -1
+for f in docs/a.md docs/b.md; do ls $f; grep -n -i example $f | head -40; done
+for d in alpha beta; do cd ~/Documents/code/$d && git status --short; done
+# Body with a pipe: LoopReadonly refuses it, the compound unroll judges
+# each iteration's `git log | head` as pipeline-readonly (was continue).
+for i in 1 2; do git log | head; done
+
+# --- /tmp as a cd root, and || split like ; (owner decision 2026-11-28) ---
+# Shapes from the decision log, anonymised.
+cd /tmp && ls -la
+cd /tmp && git status
+cd /tmp; gh pr diff 121 --repo taufinity/example | cut -c1-1500; gh pr view 121 --repo taufinity/example --json title
+export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"; cd /tmp/asg-reserve && grep -nE "^func Test" internal/agent/agent_test.go
+cd /private/tmp/example-wt && sed -n '45,95p' internal/agent/run.go
+cd ~/Documents/code/example && git status || true
+cd ~/Documents/code/example && grep -rhoE 'https://[a-z.]*example\.io/api' docs cmd 2>/dev/null | sort | uniq -c | sort -rn | head -5; grep -n 'json:"' pkg/database/sso*.go 2>/dev/null | head -20 || grep -rn 'type SSOProvider struct' -A25 pkg/database | grep json | head -20
+git rev-parse --abbrev-ref HEAD || git status --short
+cd /tmp/example 2>/dev/null || cd ~/Documents/code/example && git log --oneline -3

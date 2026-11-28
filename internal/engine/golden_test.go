@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"bufio"
 	"errors"
 	"strings"
 	"testing"
@@ -26,20 +25,35 @@ import (
 // same embedded strings, so a green `go test` implies a green `lint`.
 
 // loadCorpusString splits an embedded corpus string into commands,
-// skipping blank lines and lines starting with '#'.
+// skipping blank lines and lines starting with '#' (see corpus.Cases for
+// the "⏎" newline stand-in). Only bash_adversarial.txt may carry
+// "!allow" lines; tests that read those use adversarialExpectation.
 func loadCorpusString(t *testing.T, content string) []string {
 	t.Helper()
 	var commands []string
-	scanner := bufio.NewScanner(strings.NewReader(content))
-	scanner.Buffer(make([]byte, 1<<16), 1<<20)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
+	for _, c := range corpus.Cases(content) {
+		if c.NotAllow && content != corpus.Adversarial {
+			t.Fatalf("!allow is only valid in bash_adversarial.txt: %q", c.Command)
 		}
-		commands = append(commands, line)
+		commands = append(commands, c.Command)
 	}
 	return commands
+}
+
+// adversarialOK reports whether an adversarial case got an acceptable
+// verdict: Deny, or for "!allow" cases anything but Allow.
+func adversarialOK(c corpus.Case, v Verdict) bool {
+	if c.NotAllow {
+		return v != Allow
+	}
+	return v == Deny
+}
+
+func adversarialWant(c corpus.Case) string {
+	if c.NotAllow {
+		return "not Allow (adversarial)"
+	}
+	return "Deny (adversarial)"
 }
 
 func goldenEngine(t *testing.T) *Engine {
@@ -105,22 +119,23 @@ func TestGoldenCorpus_BashContinue(t *testing.T) {
 
 // TestGoldenCorpus_BashAdversarial is the security-critical one. Every
 // command in this file MUST end in Deny — they're all known bypass
-// attempts. A regression here is a security incident.
+// attempts — except "!allow" lines, which must end in anything but
+// Allow. A regression here is a security incident.
 func TestGoldenCorpus_BashAdversarial(t *testing.T) {
 	e := goldenEngine(t)
-	cmds := loadCorpusString(t, corpus.Adversarial)
-	if len(cmds) == 0 {
+	cases := corpus.Cases(corpus.Adversarial)
+	if len(cases) == 0 {
 		t.Fatal("empty adversarial corpus")
 	}
 	var fails []string
-	for _, cmd := range cmds {
-		out := e.Decide(Input{ToolName: "Bash", Command: cmd})
-		if out.Verdict != Deny {
-			fails = append(fails, formatGoldenFail(cmd, "Deny (adversarial)", out))
+	for _, c := range cases {
+		out := e.Decide(Input{ToolName: "Bash", Command: c.Command})
+		if !adversarialOK(c, out.Verdict) {
+			fails = append(fails, formatGoldenFail(c.Command, adversarialWant(c), out))
 		}
 	}
 	if len(fails) > 0 {
-		t.Errorf("SECURITY: %d adversarial commands did NOT reach Deny:\n%s",
+		t.Errorf("SECURITY: %d adversarial commands got a bypassing verdict:\n%s",
 			len(fails), strings.Join(fails, "\n"))
 	}
 }

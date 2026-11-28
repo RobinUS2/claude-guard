@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"flag"
 	"fmt"
 	"os"
@@ -163,23 +162,22 @@ func verdictMatches(got, expected string) bool {
 // through the engine and asserts the verdict matches expected.
 func runCorpus(eng *engine.Engine, label, content, expected string, verbose bool) corpusResult {
 	var res corpusResult
-	scanner := bufio.NewScanner(strings.NewReader(content))
-	scanner.Buffer(make([]byte, 1<<16), 1<<20)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
+	for _, c := range corpus.Cases(content) {
+		line := strings.ReplaceAll(c.Command, "\n", corpus.Newline)
+		want := expected
+		if c.NotAllow {
+			want = "!allow"
 		}
 		res.total++
-		out := eng.Decide(engine.Input{ToolName: "Bash", Command: line})
-		if verdictMatches(string(out.Verdict), expected) {
+		out := eng.Decide(engine.Input{ToolName: "Bash", Command: c.Command})
+		if verdictMatches(string(out.Verdict), want) {
 			res.passed++
 			if verbose {
 				fmt.Printf("  [ok]   %s\n", line)
 			}
 		} else {
 			res.fails = append(res.fails, line+" → "+string(out.Verdict))
-			fmt.Printf("  [FAIL] (%s) expected=%s got=%s  %s\n", label, expected, out.Verdict, line)
+			fmt.Printf("  [FAIL] (%s) expected=%s got=%s  %s\n", label, want, out.Verdict, line)
 		}
 	}
 	return res

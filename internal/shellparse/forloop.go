@@ -83,7 +83,10 @@ func ExpandForLoop(p *Parsed, maxIterations int) (*ForLoopExpansion, bool) {
 		return nil, false
 	}
 	iterVar := wi.Name.Value
-	if iterVar == "" {
+	// The loop assigns the iterator like `NAME=item`: `for PATH in
+	// /tmp/evil` rewires command lookup for the body, so the name must
+	// pass the env policy.
+	if iterVar == "" || !EnvNameSafe(iterVar) {
 		return nil, false
 	}
 	if len(wi.Items) == 0 || len(fc.Do) == 0 {
@@ -94,7 +97,9 @@ func ExpandForLoop(p *Parsed, maxIterations int) (*ForLoopExpansion, bool) {
 	}
 	items := make([]string, 0, len(wi.Items))
 	for _, w := range wi.Items {
-		lit, ok := resolveWord(w)
+		// LiteralAssignValue refuses unquoted glob characters and tilde:
+		// `for f in /etc/*` expands to paths the rules never see.
+		lit, ok := LiteralAssignValue(w)
 		if !ok {
 			return nil, false
 		}

@@ -63,6 +63,12 @@ type Features struct {
 	HasBackground          bool // command ending in &
 	HasBinaryOp            bool // &&, ||, ; between multiple statements
 	HasMultiStmt           bool // more than one top-level statement
+	// HasUnsafeEnv: an assignment anywhere (prefix `X=1 cmd`, plain
+	// `X=1`, `export X=1`) that the env policy rejects, or a
+	// declare/local/readonly/typeset clause. Allow rules never see
+	// assignments in Calls, so the engine refuses tier 2 outright when
+	// this is set. See envassign.go.
+	HasUnsafeEnv bool
 }
 
 // Nesting describes where a call appears in the AST.
@@ -299,6 +305,7 @@ func (p *Parsed) extract() {
 	if len(p.File.Stmts) > 1 {
 		p.Features.HasMultiStmt = true
 	}
+	p.Features.HasUnsafeEnv = hasUnsafeEnv(p.File)
 
 	for _, stmt := range p.File.Stmts {
 		if stmt.Background {
@@ -362,7 +369,7 @@ func (p *Parsed) extract() {
 			if !ok {
 				return true
 			}
-			if r.Op != syntax.DplOut && r.Op != syntax.DplIn {
+			if !IsFdDup(r) {
 				allFd = false
 			}
 			return allFd // stop walking once we find a non-fd redirect
@@ -465,6 +472,29 @@ func (p *Parsed) extract() {
 			}
 		}
 	}
+}
+
+// IsFdDup reports whether r only duplicates or closes a file descriptor
+// (2>&1, >&2, <&0, 2>&-). `>&word` with any other word is bash's
+// "stdout and stderr to the file word", a file write: `echo x
+// >&.git/hooks/pre-commit` used to pass as fd-only.
+func IsFdDup(r *syntax.Redirect) bool {
+	if r == nil || (r.Op != syntax.DplOut && r.Op != syntax.DplIn) {
+		return false
+	}
+	lit, ok := resolveWord(r.Word)
+	if !ok || lit == "" {
+		return false
+	}
+	if lit == "-" {
+		return true
+	}
+	for _, c := range lit {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // redirWordsFromStmt converts a syntax.Stmt's Redirs into RedirWord
