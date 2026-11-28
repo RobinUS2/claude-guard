@@ -23,6 +23,7 @@ Subcommands:
   monitor [--since N] live-tail the decisions log with pretty-printing
   explain [-n N]      last N decisions from the log
   replay [--since 7d]   batch-replay historical Continue decisions — measures rule improvement
+                        (--dry: tiers 1-2 only; --sample N; --include-allowed; --why)
   compare [--since 14d] compare two time windows: interrupt rate, tier distribution, latency
   suggest [--since 7d]  analyse recurring Continue patterns and propose allow-rules or hints
   hints [--output PATH] generate CLAUDE.md-compatible hints: what auto-approves, what prompts
