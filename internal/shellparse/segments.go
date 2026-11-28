@@ -8,15 +8,15 @@ import (
 )
 
 // Segments splits a script into the statements joined at top level by
-// `;`, a newline or `&&`, in execution order. It returns ok=false when
-// the script is not purely such a chain: any `||`, a backgrounded,
-// negated or coprocess statement, or redirections attached to a whole
-// `a && b` group. Pipelines, subshells and redirections inside a
-// segment are left for the per-segment evaluation to judge.
+// `;`, a newline, `&&` or `||`, in execution order. It returns ok=false
+// when the script is not purely such a chain: a backgrounded, negated or
+// coprocess statement, or redirections attached to a whole `a && b`
+// group. Pipelines, subshells and redirections inside a segment are left
+// for the per-segment evaluation to judge.
 //
-// `||` is refused on purpose (the compound allow was specified for
-// `&&` and `;` only), even though `a || b` runs a subset of what
-// `a; b` runs.
+// `a || b` is split like `a; b`: it runs a subset of what `a; b` runs,
+// in the same shell state, so if every part is safe under `;` it is
+// safe under `||`.
 func Segments(p *Parsed) ([]*syntax.Stmt, bool) {
 	if p == nil || p.File == nil {
 		return nil, false
@@ -37,13 +37,11 @@ func SegmentsOf(stmts []*syntax.Stmt) ([]*syntax.Stmt, bool) {
 		}
 		if bin, ok := s.Cmd.(*syntax.BinaryCmd); ok {
 			switch bin.Op {
-			case syntax.AndStmt:
+			case syntax.AndStmt, syntax.OrStmt:
 				if len(s.Redirs) > 0 {
 					return false
 				}
 				return add(bin.X) && add(bin.Y)
-			case syntax.OrStmt:
-				return false
 			}
 		}
 		out = append(out, s)

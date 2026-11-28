@@ -87,7 +87,7 @@ func cmdReplay(args []string) int {
 	fs.BoolVar(&opts.dry, "dry", false, "tiers 1 and 2 only: no cache, no legacy list, no freeze/lock, no LLM, no writes")
 	fs.IntVar(&opts.sample, "sample", 0, "print N random newly-instant-allowed commands (redacted, truncated)")
 	fs.BoolVar(&opts.includeAllowed, "include-allowed", false, "also replay historical instant_allow decisions and report those no longer allowed")
-	fs.BoolVar(&opts.why, "why", false, "for still-prompting && / ; chains, count what blocks the compound allow")
+	fs.BoolVar(&opts.why, "why", false, "for still-prompting && / || / ; chains, count what blocks the compound allow")
 
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -153,7 +153,7 @@ type replayResult struct {
 	tightenedBy    map[string]int // historical rule → count no longer allowed
 	tightenedCases []replayEntry
 
-	// --why: still-prompting && / ; chains, by what blocks the compound allow
+	// --why: still-prompting && / || / ; chains, by what blocks the compound allow
 	whyBuckets  map[string]int
 	whyExamples map[string][]string
 }
@@ -287,7 +287,7 @@ func runReplayOpts(logPath string, o replayOptions, eng *engine.Engine) replayRe
 				if o.why {
 					w := eng.CompoundWhy(input)
 					if w == "" {
-						w = "not an && / ; chain; now " + out.Tier + " " + out.Rule
+						w = "not an && / || / ; chain; now " + out.Tier + " " + out.Rule
 					}
 					res.addWhy("(was allowed) "+whyBucket(w), rec.Command)
 				}
@@ -408,7 +408,7 @@ func printReplayResult(r replayResult, since time.Duration) {
 
 	if len(r.whyBuckets) > 0 {
 		fmt.Println()
-		fmt.Println("  still-prompting && / ; chains, by what blocks them (top 40, with examples):")
+		fmt.Println("  still-prompting && / || / ; chains, by what blocks them (top 40, with examples):")
 		for i, t := range sortedCounts(r.whyBuckets) {
 			if i >= 40 {
 				break

@@ -328,12 +328,10 @@ npx -c 'echo hi'
 source <(direnv export bash)
 
 # --- tier 2 compound: shapes that must still prompt ---
-# cd outside the allowed roots (~/Documents/code, ~/.fleetctl, scratch tree)
-cd /tmp && ls -la
-cd /tmp && git status
+# cd outside the allowed roots (~/Documents/code, ~/.fleetctl, /tmp)
+cd ~/.claude/projects && ls
+cd /etc && ls
 cd ~/.claude && grep -rn example .
-# || is not decomposed (only && ; and newline are)
-cd ~/Documents/code/example && git status || true
 # one segment no tier 2 rule allows on its own
 cd ~/Documents/code/example && make test
 cd ~/Documents/code/example; git status; npx tsc --noEmit

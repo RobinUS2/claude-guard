@@ -1316,15 +1316,15 @@ func DefaultWorkflowSequences() []WorkflowSequence {
 
 // DefaultCdRoots returns the directories a `cd` segment of a compound
 // command may move into (see engine/compound.go): the code checkouts,
-// fleetctl run worktrees and Claude Code's per-user scratch tree, in
-// both spellings since /tmp is a symlink to /private/tmp on macOS.
-// Anything else, /etc and ~/.ssh included, leaves the compound command
-// to the later tiers.
+// fleetctl run worktrees and the temp tree (which holds Claude Code's
+// per-user scratch tree), in both spellings since /tmp is a symlink to
+// /private/tmp on macOS. Anything else, /etc, ~/.ssh and ~/.claude
+// included, leaves the compound command to the later tiers.
 func DefaultCdRoots() []string {
 	return []string{
 		"~/Documents/code",
 		"~/.fleetctl",
-		"/private/tmp/claude-501",
-		"/tmp/claude-501",
+		"/private/tmp",
+		"/tmp",
 	}
 }

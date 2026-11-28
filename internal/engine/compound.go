@@ -14,7 +14,7 @@ import (
 
 // Tier 2 compound allow.
 //
-// A command made only of segments joined by `&&`, `;` or a newline is
+// A command made only of segments joined by `&&`, `||`, `;` or a newline is
 // allowed when every segment, judged on its own, is one of:
 //
 //   - `cd <literal path>` resolving inside cfg.CdRoots (symlinks followed);
@@ -89,13 +89,13 @@ func (w *compoundWalk) fail(text, reason string) {
 func (e *Engine) evalCompound(in Input, parsed *shellparse.Parsed, projRules []rules.Rule, start time.Time) compoundResult {
 	segs, ok := shellparse.Segments(parsed)
 	if !ok {
-		return compoundResult{why: "not an && / ; chain"}
+		return compoundResult{why: "not an && / || / ; chain"}
 	}
 	// A lone statement is a chain only when it is a literal for-loop,
 	// whose body is then judged segment by segment.
 	if len(segs) < 2 {
 		if _, _, _, isLoop := shellparse.LiteralForLoop(segs[0], maxLoopItems); !isLoop {
-			return compoundResult{why: "not an && / ; chain"}
+			return compoundResult{why: "not an && / || / ; chain"}
 		}
 	}
 	home, _ := os.UserHomeDir()
@@ -148,7 +148,7 @@ func (w *compoundWalk) segment(seg *syntax.Stmt) {
 	if name, items, body, ok := shellparse.LiteralForLoop(seg, maxLoopItems); ok {
 		bodySegs, ok := shellparse.SegmentsOf(body)
 		if !ok {
-			w.fail(raw.Raw, "loop body is not an && / ; chain")
+			w.fail(raw.Raw, "loop body is not an && / || / ; chain")
 			return
 		}
 		if !shellparse.EnvNameSafe(name) {
@@ -241,7 +241,7 @@ func (w *compoundWalk) segment(seg *syntax.Stmt) {
 }
 
 // CompoundWhy explains how tier 2 compound evaluation sees a Bash
-// command: "" when it is not an && / ; chain, otherwise the verdict or
+// command: "" when it is not an && / || / ; chain, otherwise the verdict or
 // the first segment that keeps it from being allowed. Diagnostic only:
 // it runs the same evaluation as Decide but records nothing.
 func (e *Engine) CompoundWhy(in Input) string {

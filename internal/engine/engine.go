@@ -585,7 +585,7 @@ func (e *Engine) Decide(in Input) Output {
 		}
 	}
 
-	// Tier 2 (compound): every segment of an `&&` / `;` chain is on its
+	// Tier 2 (compound): every segment of an `&&` / `||` / `;` chain is on its
 	// own a cd into an allowed root, a harmless literal assignment, or a
 	// command a tier 2 rule allows. See compound.go.
 	if compound.allowed && !unsafeEnv {
