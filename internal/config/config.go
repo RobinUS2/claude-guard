@@ -68,6 +68,12 @@ type Config struct {
 	// WorkflowSequences holds the compiled-in workflow sequence table.
 	// Populated from DefaultWorkflowSequences(); YAML override not supported.
 	WorkflowSequences []WorkflowSequence `yaml:"-"`
+
+	// CdRoots are the directories a `cd` segment of a compound command may
+	// move into and still count as safe (tier 2 compound allow). Compiled
+	// in, like the rules: a config file cannot widen it. "~" is the home
+	// directory.
+	CdRoots []string `yaml:"-"`
 }
 
 // Log configures the decision log paths and rotation.
@@ -184,6 +190,7 @@ func Default() *Config {
 		AlwaysAsk:          DefaultAlwaysAskRules(),
 		AgentTrustProfiles: DefaultAgentTrustProfiles(),
 		WorkflowSequences:  DefaultWorkflowSequences(),
+		CdRoots:            DefaultCdRoots(),
 	}
 }
 
@@ -254,6 +261,7 @@ func Load(path string) LoadResult {
 	cfg.AlwaysAsk = DefaultAlwaysAskRules()
 	cfg.AgentTrustProfiles = DefaultAgentTrustProfiles()
 	cfg.WorkflowSequences = DefaultWorkflowSequences()
+	cfg.CdRoots = DefaultCdRoots()
 
 	if cfg.Version != SchemaVersion {
 		return LoadResult{

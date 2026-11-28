@@ -17,15 +17,15 @@ import (
 // A regression here means Monitor is a hole around all of tier 1.
 func TestMonitorGoldenCorpus_Adversarial(t *testing.T) {
 	e := goldenEngine(t)
-	cmds := loadCorpusString(t, corpus.Adversarial)
-	if len(cmds) == 0 {
+	cases := corpus.Cases(corpus.Adversarial)
+	if len(cases) == 0 {
 		t.Fatal("empty adversarial corpus")
 	}
 	var fails []string
-	for _, cmd := range cmds {
-		out := e.Decide(Input{ToolName: "Monitor", Command: cmd})
-		if out.Verdict != Deny {
-			fails = append(fails, formatGoldenFail(cmd, "Deny (adversarial via Monitor)", out))
+	for _, c := range cases {
+		out := e.Decide(Input{ToolName: "Monitor", Command: c.Command})
+		if !adversarialOK(c, out.Verdict) {
+			fails = append(fails, formatGoldenFail(c.Command, adversarialWant(c)+" via Monitor", out))
 		}
 	}
 	if len(fails) > 0 {

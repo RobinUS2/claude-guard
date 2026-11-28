@@ -532,124 +532,32 @@ func (e *Engine) Decide(in Input) Output {
 	// and zero rules, so engine behavior falls back to compiled defaults.
 	projRules, projHash := e.loadProjectConfig(in.CWD)
 
-	// Tier 1: BLOCK (first, unconditional)
-	for _, r := range e.cfg.InstantBlock {
-		if v, reason := r.Eval(parsed); v == rules.Match {
-			out.Shadow.Tier1Rule = r.Name()
-			out.Shadow.Tier1Reason = reason
-			if !e.cfg.ShadowMode {
-				out.Verdict = Deny
-				out.Tier = "instant_block"
-				out.Rule = r.Name()
-				out.Reason = reason
-				out.Hint = config.DefaultRewriteHints()[r.Name()]
-				out.Latency = time.Since(start)
-				e.record(in, out)
-				return out
-			}
-			// Shadow mode: log the would-have-blocked and continue to tier 2.
-			break
+	// Tiers 1 to 1.6 (block, freeze, release lock, always-ask, ask
+	// reminder) on the whole command.
+	if e.preAllowGate(parsed, in.CWD, start, &out) {
+		e.record(in, out)
+		return out
+	}
+
+	// Compound commands (`a && b; c`): the same gate on every segment
+	// first, so a segment that would be denied or asked on its own decides
+	// the whole command. compound.allowed says whether every segment is
+	// individually safe; it is only acted on below, after the whole-command
+	// tier 2 rules had their turn. See compound.go.
+	var compound compoundResult
+	if !e.cfg.ShadowMode && out.Shadow.Tier1Rule == "" {
+		compound = e.evalCompound(in, parsed, projRules, start)
+		if compound.decided {
+			e.record(in, compound.out)
+			return compound.out
 		}
 	}
 
-	// Tier 1.5: RELEASE FREEZE (conditional block).
-	// Runs AFTER the unconditional deny rules — a genuine security block
-	// (rm -rf /, etc.) must hard-DENY and never be downgraded to a freeze
-	// ASK — but BEFORE tier-2 allow and the cache, so a frozen deploy is
-	// never auto-approved or served a stale allow. Enforces regardless of
-	// shadow mode (D3): a freeze is an explicit operator action, not a
-	// heuristic that needs a bake-in period.
-	if len(e.freeze) > 0 {
-		if fout := e.evalFreeze(parsed, in.CWD, start); fout.Action != freeze.Pass {
-			out.Rule = "freeze:" + fout.Rule
-			out.Reason = fout.Reason
-			out.Tier = "freeze"
-			out.Shadow.Tier1Rule = out.Rule
-			out.Shadow.Tier1Reason = fout.Reason
-			switch fout.Action {
-			case freeze.Deny:
-				out.Verdict = Deny
-			case freeze.Ask:
-				out.Verdict = Ask
-			}
-			out.Latency = time.Since(start)
-			e.record(in, out)
-			return out
-		}
-	}
-
-	// Tier 1.55: RELEASE LOCK HINT (conditional ask).
-	// Sibling to Tier 1.5, but always active — unlike freeze it never needs
-	// to be manually armed. Hints that someone else appears to be releasing
-	// prod/staging right now (see cto-as-a-service/scripts/release-lock.sh).
-	// Never denies: a stale/orphaned lock must never be able to hard-block a
-	// real release with no way through, so this only ever surfaces Ask.
-	// Runs after freeze (a real operator-armed freeze always wins) and
-	// before the ask-reminder nudge and Tier 2 allow, so a lock-matched
-	// command is never auto-approved out from under this hint.
-	if e.lockChecker != nil {
-		if lout := e.evalLock(context.Background(), parsed, in.CWD, start); lout.Action == lock.Ask {
-			out.Rule = "release-lock:" + lout.Rule
-			out.Reason = lout.Reason
-			out.Tier = "release_lock"
-			out.Shadow.Tier1Rule = out.Rule
-			out.Shadow.Tier1Reason = lout.Reason
-			out.Verdict = Ask
-			out.Latency = time.Since(start)
-			e.record(in, out)
-			return out
-		}
-	}
-
-	// Tier 1.56: ALWAYS-ASK (forced prompt, every mode).
-	// Sits after block/freeze/lock (those still win) and before the
-	// ask-reminder, tier 2, cache, LLM and legacy tiers, none of which can
-	// therefore turn a matched command into an auto-approval. Enforced even
-	// in shadow mode: these rules exist because an auto-approval already
-	// caused an incident. Never denies.
-	for _, r := range e.cfg.AlwaysAsk {
-		if v, reason := r.Eval(parsed); v == rules.Match {
-			out.Rule = r.Name()
-			out.Reason = reason
-			out.Tier = "always_ask"
-			out.Shadow.Tier1Rule = out.Rule
-			out.Shadow.Tier1Reason = reason
-			out.Verdict = Ask
-			out.Latency = time.Since(start)
-			e.record(in, out)
-			return out
-		}
-	}
-
-	// Tier 1.6: ASK REMINDER (soft "last resort" nudge).
-	// Runs AFTER unconditional block + freeze (a real security deny always
-	// wins) but BEFORE Tier 2 allow and the cache, so a command that would
-	// otherwise auto-approve (e.g. a `make …-pg-…` wrapper) still surfaces the
-	// permission dialog with a reason + hint. Enforced regardless of shadow
-	// mode? No — it is a nudge, not a security control, so honour shadow mode:
-	// in shadow the would-have-asked is recorded and the pipeline continues.
-	if out.Shadow.Tier1Rule == "" {
-		for _, r := range e.cfg.AskReminder {
-			if v, reason := r.Eval(parsed); v == rules.Match {
-				out.Shadow.Tier1Rule = r.Name()
-				out.Shadow.Tier1Reason = reason
-				if !e.cfg.ShadowMode {
-					out.Verdict = Ask
-					out.Tier = "ask_reminder"
-					out.Rule = r.Name()
-					out.Reason = reason
-					out.Hint = preferAPIHint
-					if h, ok := config.DefaultAskReminderHints()[r.Name()]; ok {
-						out.Hint = h
-					}
-					out.Latency = time.Since(start)
-					e.record(in, out)
-					return out
-				}
-				break
-			}
-		}
-	}
+	// An assignment the env policy rejects (PATH=/x git status,
+	// GIT_SSH_COMMAND=... git fetch, export LD_PRELOAD=...; ls) changes
+	// what the visible calls run, and allow rules only look at calls. No
+	// tier 2 rule may approve such a command.
+	unsafeEnv := parsed.Features.HasUnsafeEnv
 
 	// Tier 2: ALLOW (compiled defaults + project-config extensions + agent-type profiles).
 	// Project rules are namespaced as "project:<name>" so log output
@@ -659,6 +567,9 @@ func (e *Engine) Decide(in Input) Output {
 	allowRules = append(allowRules, e.cfg.InstantAllow...)
 	allowRules = append(allowRules, projRules...)
 	for _, r := range allowRules {
+		if unsafeEnv {
+			break
+		}
 		if v, reason := r.Eval(parsed); v == rules.Match {
 			out.Shadow.Tier2Rule = r.Name()
 			if !e.cfg.ShadowMode && out.Shadow.Tier1Rule == "" {
@@ -674,6 +585,20 @@ func (e *Engine) Decide(in Input) Output {
 		}
 	}
 
+	// Tier 2 (compound): every segment of an `&&` / `;` chain is on its
+	// own a cd into an allowed root, a harmless literal assignment, or a
+	// command a tier 2 rule allows. See compound.go.
+	if compound.allowed && !unsafeEnv {
+		out.Shadow.Tier2Rule = compoundRuleName
+		out.Verdict = Allow
+		out.Tier = "instant_allow"
+		out.Rule = compoundRuleName
+		out.Reason = compound.reason
+		out.Latency = time.Since(start)
+		e.record(in, out)
+		return out
+	}
+
 	// Tier 2 (agent-type extension): if the request comes from a known
 	// subagent type with a compiled-in trust profile, check whether the
 	// command's first program is in that profile's pre-approved list.
@@ -684,7 +609,7 @@ func (e *Engine) Decide(in Input) Output {
 	// E.g. the Explore profile allows `git` but must restrict to read-only
 	// subcommands (status, log, diff, show) and block `git reset --hard`,
 	// `git checkout`, `echo pwned >> ~/.zshrc`, etc. Track in plan item #15.
-	if in.AgentID != "" && in.AgentType != "" && out.Shadow.Tier1Rule == "" {
+	if in.AgentID != "" && in.AgentType != "" && out.Shadow.Tier1Rule == "" && !unsafeEnv {
 		if profile, ok := e.cfg.AgentTrustProfiles[in.AgentType]; ok {
 			program := firstProgram(in.Command)
 			for _, p := range profile.Programs {

@@ -56,4 +56,4 @@ if acme-cli status; then true; fi
 
 # --- not on the list at all ---
 acme-cli restart
-true
+acme-other version

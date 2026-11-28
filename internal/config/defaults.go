@@ -1,6 +1,9 @@
 package config
 
-import "github.com/RobinUS2/claude-guard/internal/rules"
+import (
+	"github.com/RobinUS2/claude-guard/internal/rules"
+	"github.com/RobinUS2/claude-guard/internal/shellparse"
+)
 
 // DefaultBlockRules returns the compiled-in tier 1 rule set.
 // These are evaluated first, unconditionally, against every Bash call.
@@ -627,7 +630,8 @@ const BuildsCancelReason = "gcloud builds cancel: read the build's trigger first
 // program is fully resolved to a literal.
 func DefaultAllowRules() []rules.Rule {
 	// Define individual rules as variables so they can be referenced both
-	// as standalone tier 2 rules AND as inner rules for CdPrefixed.
+	// as standalone tier 2 rules AND as inner rules for PipelineReadonly
+	// and LoopReadonly.
 
 	// Read-only POSIX and text tools.
 	//
@@ -655,6 +659,8 @@ func DefaultAllowRules() []rules.Rule {
 			"which", "whereis", "type",
 			"printenv", "id", "whoami", "hostname", "uname", "pwd",
 			"echo", "printf", "date",
+			// No side effects; common in `until [ -s f ]; do sleep 5; done`.
+			"sleep", "true", "false", "test", "[",
 			"jq", "yq",
 			"cmp", "diff",
 			"tar", "zcat", "gzcat",
@@ -1079,16 +1085,19 @@ func DefaultAllowRules() []rules.Rule {
 		},
 	}
 
-	// cat > file <<'EOF' ... EOF — single-quoted heredoc write. Equivalent to
-	// the Write tool in semantics: literal content, no shell expansion.
-	// PathAccess block rules (tier 1) still protect sensitive paths.
+	// cat > file <<'EOF' ... EOF — single-quoted heredoc write: literal
+	// content, no shell expansion. Only into Claude Code's scratch tree:
+	// a heredoc into a repo can plant .git/hooks/*, a Makefile or an
+	// .envrc that a later auto-allowed command executes. Writes anywhere
+	// else go through the Write tool or a prompt.
 	catHeredocWrite := &rules.HeredocWrite{
 		RuleName: "cat-heredoc-write",
 		Programs: []string{"cat"},
+		Roots:    shellparse.ScratchRoots,
 	}
 
 	// Shared inner-rule list + safe pipe targets for the compound-
-	// command allow rules (CdPrefixed and PipelineReadonly). Kept as
+	// command allow rules (PipelineReadonly and LoopReadonly). Kept as
 	// locals so both rules see the exact same set — any tightening
 	// in one applies to the other.
 	innerReadRules := []rules.Rule{
@@ -1185,16 +1194,12 @@ func DefaultAllowRules() []rules.Rule {
 		// / follow-up) restores fast approval for trusted Makefile
 		// contents.
 
-		// cd-prefixed compound commands — allows `cd <path> && <safe-cmd>`
-		// patterns commonly used by Claude Code subagents working across
-		// repos. The cd is a directory context-setter with no security
-		// implications; each subsequent command is evaluated against the
-		// same allow rules as standalone commands.
-		&rules.CdPrefixed{
-			RuleName:        "cd-prefixed-readonly",
-			InnerRules:      innerReadRules,
-			SafePipeTargets: safePipeTargets,
-		},
+		// `cd <path> && <safe-cmd>` used to be a rule here (CdPrefixed).
+		// It accepted any cd target, so `cd ~/.ssh && cat id_rsa` was
+		// allowed. The engine's compound evaluation (engine/compound.go)
+		// replaces it: cd may appear anywhere in an `&&`/`;` chain, but
+		// only into DefaultCdRoots, and every other segment must pass a
+		// tier 2 rule on its own.
 
 		// Non-cd compound / pipe shapes that combine read-only heads
 		// with safe pipe tails. Covers `git log | head -5`,
@@ -1306,5 +1311,20 @@ func DefaultWorkflowSequences() []WorkflowSequence {
 		{Name: "docker-build", Steps: []string{
 			"docker build", "docker run",
 		}},
+	}
+}
+
+// DefaultCdRoots returns the directories a `cd` segment of a compound
+// command may move into (see engine/compound.go): the code checkouts,
+// fleetctl run worktrees and Claude Code's per-user scratch tree, in
+// both spellings since /tmp is a symlink to /private/tmp on macOS.
+// Anything else, /etc and ~/.ssh included, leaves the compound command
+// to the later tiers.
+func DefaultCdRoots() []string {
+	return []string{
+		"~/Documents/code",
+		"~/.fleetctl",
+		"/private/tmp/claude-501",
+		"/tmp/claude-501",
 	}
 }

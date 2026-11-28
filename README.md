@@ -9,7 +9,7 @@
 - **AST-Based Analysis**: Parses shell commands into Abstract Syntax Trees (AST) to detect obfuscated attacks (e.g., `R=rm; $R -rf /` is caught as `rm -rf /`).
 - **Six-Tier Pipeline**: 
   1. **Instant Block**: Hard-coded rules for system-critical paths.
-  2. **Instant Allow**: Auto-approves safe, read-only commands (`ls`, `cat`, etc.).
+  2. **Instant Allow**: Auto-approves safe, read-only commands (`ls`, `cat`, etc.). A chain joined by `&&`, `;` or newlines is allowed when every part is safe on its own: a `cd` into `~/Documents/code`, `~/.fleetctl` or the scratch tree, a harmless literal assignment (remembered and substituted for `$NAME` later in the chain), or an allowed command. Every part runs through tier 1 first. Assignments that change what a command runs (`PATH=/x`, `GIT_SSH_COMMAND=…`, `LD_PRELOAD=…`) never auto-approve. A `cat > file <<'EOF'` write is allowed only into the scratch tree.
   3. **Cache**: High-speed lookup for previously verified commands.
   4. **LLM Classifier**: Uses models like Claude Haiku to judge semantic safety.
   5. **Legacy Allow List**: Compatibility with existing glob-based permissions, matched per call: every call in the command must match a pattern on its own, and compound or script-carrying shapes always ask.

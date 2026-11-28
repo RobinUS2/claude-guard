@@ -5,7 +5,48 @@
 // work correctly regardless of cwd or install location.
 package corpus
 
-import _ "embed"
+import (
+	"bufio"
+	_ "embed"
+	"strings"
+)
+
+// Case is one corpus line.
+type Case struct {
+	// Command is the shell command. A "⏎" (U+23CE) in the file stands for
+	// a newline, so heredocs and multi-line scripts fit on one line.
+	Command string
+	// NotAllow is set by a leading "!allow " on the line: the command must
+	// end in any verdict except Allow, instead of the file's own verdict.
+	// Used in bash_adversarial.txt for bypass shapes whose correct outcome
+	// is a prompt rather than a block.
+	NotAllow bool
+}
+
+// Newline is the corpus stand-in for a newline inside a command.
+const Newline = "⏎"
+
+// Cases parses an embedded corpus: one command per line, blank lines and
+// lines starting with '#' skipped.
+func Cases(content string) []Case {
+	var out []Case
+	sc := bufio.NewScanner(strings.NewReader(content))
+	sc.Buffer(make([]byte, 1<<16), 1<<20)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		c := Case{}
+		if rest, ok := strings.CutPrefix(line, "!allow "); ok {
+			c.NotAllow = true
+			line = strings.TrimSpace(rest)
+		}
+		c.Command = strings.ReplaceAll(line, Newline, "\n")
+		out = append(out, c)
+	}
+	return out
+}
 
 //go:embed testdata/bash_allow.txt
 var Allow string
