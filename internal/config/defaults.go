@@ -1,6 +1,9 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
+
 	"github.com/RobinUS2/claude-guard/internal/rules"
 	"github.com/RobinUS2/claude-guard/internal/shellparse"
 )
@@ -1085,6 +1088,21 @@ func DefaultAllowRules() []rules.Rule {
 		},
 	}
 
+	// Read-only status commands for Robin's own fleet and Studio CLIs.
+	// Deliberately narrow: no "auth token" (prints a secret), no
+	// "board add/done", spawn/send/stop/rm.
+	fleetctlReadonly := &rules.AnchoredCommand{
+		RuleName:         "fleetctl-readonly",
+		Programs:         []string{"fleetctl"},
+		RequireSubcmdAny: []string{"status", "peek", "runs"},
+	}
+	taufinityAuthStatus := &rules.AnchoredCommand{
+		RuleName:          "taufinity-auth-status",
+		Programs:          []string{"taufinity"},
+		RequireSubcmdAny:  []string{"auth"},
+		RequireSubcmd2Any: []string{"status", "elevate-status"},
+	}
+
 	// cat > file <<'EOF' ... EOF — single-quoted heredoc write: literal
 	// content, no shell expansion. Only into Claude Code's scratch tree:
 	// a heredoc into a repo can plant .git/hooks/*, a Makefile or an
@@ -1127,6 +1145,8 @@ func DefaultAllowRules() []rules.Rule {
 		ghNounVerbReadonly,
 		ghPrApprove,
 		claudeGuardReadonly,
+		fleetctlReadonly,
+		taufinityAuthStatus,
 		scratchpadInterpreter,
 	}
 	safePipeTargets := []string{
@@ -1163,7 +1183,13 @@ func DefaultAllowRules() []rules.Rule {
 		ghNounVerbReadonly,
 		ghPrApprove,
 		claudeGuardReadonly,
+		fleetctlReadonly,
+		taufinityAuthStatus,
 		catHeredocWrite,
+		scopedRemove(),
+		&rules.ScopedMkdir{RuleName: "scoped-mkdir", Roots: shellparse.ScratchRoots},
+		&rules.PkillSleep{RuleName: "pkill-sleep"},
+		scopedSed(),
 		scratchpadInterpreter,
 
 		// curl to trusted domains — allows all methods except DELETE.
@@ -1327,4 +1353,28 @@ func DefaultCdRoots() []string {
 		"/private/tmp",
 		"/tmp",
 	}
+}
+
+// scopedRemove allows rm of scratch-tree files and a stale .git/index.lock.
+// See rules.ScopedRemove for the exact bounds.
+func scopedRemove() rules.Rule {
+	var lockRoots []string
+	if home, err := os.UserHomeDir(); err == nil {
+		lockRoots = append(lockRoots, filepath.Join(home, "Documents", "code"), filepath.Join(home, ".fleetctl"))
+	}
+	return &rules.ScopedRemove{
+		RuleName:  "scoped-rm",
+		Roots:     shellparse.ScratchRoots,
+		LockRoots: lockRoots,
+	}
+}
+
+// scopedSed allows in-place sed of a simple d/p/s script on files in the
+// code checkouts or scratch tree. See rules.ScopedSedInPlace.
+func scopedSed() rules.Rule {
+	var codeRoots []string
+	if home, err := os.UserHomeDir(); err == nil {
+		codeRoots = append(codeRoots, filepath.Join(home, "Documents", "code"), filepath.Join(home, ".fleetctl"))
+	}
+	return &rules.ScopedSedInPlace{RuleName: "scoped-sed-inplace", Roots: shellparse.ScratchRoots, CodeRoots: codeRoots}
 }

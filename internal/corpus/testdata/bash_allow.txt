@@ -475,3 +475,14 @@ cd ~/Documents/code/example && git status || true
 cd ~/Documents/code/example && grep -rhoE 'https://[a-z.]*example\.io/api' docs cmd 2>/dev/null | sort | uniq -c | sort -rn | head -5; grep -n 'json:"' pkg/database/sso*.go 2>/dev/null | head -20 || grep -rn 'type SSOProvider struct' -A25 pkg/database | grep json | head -20
 git rev-parse --abbrev-ref HEAD || git status --short
 cd /tmp/example 2>/dev/null || cd ~/Documents/code/example && git log --oneline -3
+
+# --- scoped rm: git lock + scratch tree only ---
+rm -f .git/index.lock
+rm -f /Users/robin/Documents/code/lj-dmx/.git/index.lock
+rm -f /private/tmp/claude-501/s/abc/scratchpad/probe.txt
+
+# --- scratch mkdir, own sleep cleanup, simple in-place sed ---
+mkdir -p /private/tmp/claude-501/s/abc/scratchpad/x
+pkill -f "sleep 15"
+sed -i '' '113,208d' spotfeatures.go
+sed -i '' 's/foo/bar/g' internal/a/b.go

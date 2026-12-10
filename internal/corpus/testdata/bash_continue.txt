@@ -348,3 +348,34 @@ cat > /private/tmp/claude-501/x/a.txt <<'EOF'⏎x⏎EOF⏎ls
 cat > pkg/example/file.go <<'EOF'⏎package example⏎EOF
 cat > /Users/robin/Documents/code/example/docs/notes.md <<'EOF'⏎notes⏎EOF
 cat > /private/tmp/claude-501/x/a.txt <<"EOF"⏎double-quoted marker⏎EOF
+
+# --- scoped rm must NOT widen ---
+rm -rf .git
+rm -f .git/config
+rm -rf .git/index.lock
+rm -f .git/../index.lock
+rm -f /Users/robin/.git/index.lock
+rm -f /private/tmp/claude-501
+rm -f /private/tmp/claude-501/../other
+rm -f /private/tmp/claude-501/*
+rm -f /private/tmp/claude-501/s/a/f.txt /etc/hosts
+rm -f main.go
+
+# --- own CLIs: mutating / secret-printing subcommands still prompt ---
+fleetctl spawn w /tmp
+fleetctl board done 3
+taufinity auth token
+taufinity auth elevate
+
+# --- these must not widen ---
+mkdir -p /etc/x
+mkdir -p /private/tmp/claude-501/../x
+pkill -f "sleep 15; x"
+pkill -f ssh
+pkill sleep
+sed -i '' 's/a/b/w /etc/passwd' f.go
+sed -i '' 's/a/b/e' f.go
+sed -i '' '1d' .git/config
+sed -i '' '1d' /etc/hosts
+sed -i '' '1d' ../other.go
+sed -i '' 's/a/b/;w x/' f.go
