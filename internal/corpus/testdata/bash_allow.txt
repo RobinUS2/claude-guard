@@ -480,3 +480,9 @@ cd /tmp/example 2>/dev/null || cd ~/Documents/code/example && git log --oneline 
 rm -f .git/index.lock
 rm -f /Users/robin/Documents/code/lj-dmx/.git/index.lock
 rm -f /private/tmp/claude-501/s/abc/scratchpad/probe.txt
+
+# --- scratch mkdir, own sleep cleanup, simple in-place sed ---
+mkdir -p /private/tmp/claude-501/s/abc/scratchpad/x
+pkill -f "sleep 15"
+sed -i '' '113,208d' spotfeatures.go
+sed -i '' 's/foo/bar/g' internal/a/b.go

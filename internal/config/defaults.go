@@ -1187,6 +1187,9 @@ func DefaultAllowRules() []rules.Rule {
 		taufinityAuthStatus,
 		catHeredocWrite,
 		scopedRemove(),
+		&rules.ScopedMkdir{RuleName: "scoped-mkdir", Roots: shellparse.ScratchRoots},
+		&rules.PkillSleep{RuleName: "pkill-sleep"},
+		scopedSed(),
 		scratchpadInterpreter,
 
 		// curl to trusted domains — allows all methods except DELETE.
@@ -1364,4 +1367,14 @@ func scopedRemove() rules.Rule {
 		Roots:     shellparse.ScratchRoots,
 		LockRoots: lockRoots,
 	}
+}
+
+// scopedSed allows in-place sed of a simple d/p/s script on files in the
+// code checkouts or scratch tree. See rules.ScopedSedInPlace.
+func scopedSed() rules.Rule {
+	var codeRoots []string
+	if home, err := os.UserHomeDir(); err == nil {
+		codeRoots = append(codeRoots, filepath.Join(home, "Documents", "code"), filepath.Join(home, ".fleetctl"))
+	}
+	return &rules.ScopedSedInPlace{RuleName: "scoped-sed-inplace", Roots: shellparse.ScratchRoots, CodeRoots: codeRoots}
 }
