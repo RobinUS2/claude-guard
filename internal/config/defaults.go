@@ -1088,6 +1088,21 @@ func DefaultAllowRules() []rules.Rule {
 		},
 	}
 
+	// Read-only status commands for Robin's own fleet and Studio CLIs.
+	// Deliberately narrow: no "auth token" (prints a secret), no
+	// "board add/done", spawn/send/stop/rm.
+	fleetctlReadonly := &rules.AnchoredCommand{
+		RuleName:         "fleetctl-readonly",
+		Programs:         []string{"fleetctl"},
+		RequireSubcmdAny: []string{"status", "peek", "runs"},
+	}
+	taufinityAuthStatus := &rules.AnchoredCommand{
+		RuleName:          "taufinity-auth-status",
+		Programs:          []string{"taufinity"},
+		RequireSubcmdAny:  []string{"auth"},
+		RequireSubcmd2Any: []string{"status", "elevate-status"},
+	}
+
 	// cat > file <<'EOF' ... EOF — single-quoted heredoc write: literal
 	// content, no shell expansion. Only into Claude Code's scratch tree:
 	// a heredoc into a repo can plant .git/hooks/*, a Makefile or an
@@ -1130,6 +1145,8 @@ func DefaultAllowRules() []rules.Rule {
 		ghNounVerbReadonly,
 		ghPrApprove,
 		claudeGuardReadonly,
+		fleetctlReadonly,
+		taufinityAuthStatus,
 		scratchpadInterpreter,
 	}
 	safePipeTargets := []string{
@@ -1166,6 +1183,8 @@ func DefaultAllowRules() []rules.Rule {
 		ghNounVerbReadonly,
 		ghPrApprove,
 		claudeGuardReadonly,
+		fleetctlReadonly,
+		taufinityAuthStatus,
 		catHeredocWrite,
 		scopedRemove(),
 		scratchpadInterpreter,

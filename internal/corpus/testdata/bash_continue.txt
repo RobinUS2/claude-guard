@@ -360,3 +360,9 @@ rm -f /private/tmp/claude-501/../other
 rm -f /private/tmp/claude-501/*
 rm -f /private/tmp/claude-501/s/a/f.txt /etc/hosts
 rm -f main.go
+
+# --- own CLIs: mutating / secret-printing subcommands still prompt ---
+fleetctl spawn w /tmp
+fleetctl board done 3
+taufinity auth token
+taufinity auth elevate
