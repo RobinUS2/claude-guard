@@ -1,6 +1,9 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
+
 	"github.com/RobinUS2/claude-guard/internal/rules"
 	"github.com/RobinUS2/claude-guard/internal/shellparse"
 )
@@ -1164,6 +1167,7 @@ func DefaultAllowRules() []rules.Rule {
 		ghPrApprove,
 		claudeGuardReadonly,
 		catHeredocWrite,
+		scopedRemove(),
 		scratchpadInterpreter,
 
 		// curl to trusted domains — allows all methods except DELETE.
@@ -1326,5 +1330,19 @@ func DefaultCdRoots() []string {
 		"~/.fleetctl",
 		"/private/tmp",
 		"/tmp",
+	}
+}
+
+// scopedRemove allows rm of scratch-tree files and a stale .git/index.lock.
+// See rules.ScopedRemove for the exact bounds.
+func scopedRemove() rules.Rule {
+	var lockRoots []string
+	if home, err := os.UserHomeDir(); err == nil {
+		lockRoots = append(lockRoots, filepath.Join(home, "Documents", "code"), filepath.Join(home, ".fleetctl"))
+	}
+	return &rules.ScopedRemove{
+		RuleName:  "scoped-rm",
+		Roots:     shellparse.ScratchRoots,
+		LockRoots: lockRoots,
 	}
 }

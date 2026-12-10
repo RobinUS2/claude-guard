@@ -348,3 +348,15 @@ cat > /private/tmp/claude-501/x/a.txt <<'EOF'⏎x⏎EOF⏎ls
 cat > pkg/example/file.go <<'EOF'⏎package example⏎EOF
 cat > /Users/robin/Documents/code/example/docs/notes.md <<'EOF'⏎notes⏎EOF
 cat > /private/tmp/claude-501/x/a.txt <<"EOF"⏎double-quoted marker⏎EOF
+
+# --- scoped rm must NOT widen ---
+rm -rf .git
+rm -f .git/config
+rm -rf .git/index.lock
+rm -f .git/../index.lock
+rm -f /Users/robin/.git/index.lock
+rm -f /private/tmp/claude-501
+rm -f /private/tmp/claude-501/../other
+rm -f /private/tmp/claude-501/*
+rm -f /private/tmp/claude-501/s/a/f.txt /etc/hosts
+rm -f main.go
