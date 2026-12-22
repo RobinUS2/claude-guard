@@ -1171,6 +1171,7 @@ func DefaultAllowRules() []rules.Rule {
 		// sqlite3 -readonly <file> "SELECT ...": see rules/sqlite_readonly.go.
 		&rules.SqliteReadOnly{RuleName: "sqlite-readonly"},
 		catHeredocWrite,
+		&rules.ScratchCopy{RuleName: "scratchpad-cp", Roots: shellparse.ScratchRoots},
 		scratchpadInterpreter,
 
 		// curl to trusted domains — allows all methods except DELETE.
