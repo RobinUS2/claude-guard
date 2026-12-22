@@ -142,6 +142,8 @@ func TestNameTokens(t *testing.T) {
 		"getJiraIssue":              {"get", "jira", "issue"},
 		"delete1user":               {"delete", "1", "user"},
 		"deleteV2User":              {"delete", "v", "2", "user"},
+		"v2updateAgent":             {"v", "2", "update", "agent"},
+		"tool_v2update_something":   {"tool", "v", "2", "update", "something"},
 		"update2Agent":              {"update", "2", "agent"},
 		"list_v2_agents":            {"list", "v", "2", "agents"},
 	}
