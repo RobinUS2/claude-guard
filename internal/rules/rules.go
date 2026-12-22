@@ -1611,10 +1611,17 @@ func (r *HeredocWrite) Eval(p *shellparse.Parsed) (Verdict, string) {
 
 // targetInRoots applies the path conditions documented on HeredocWrite.
 func (r *HeredocWrite) targetInRoots(target string) bool {
+	return pathInScratchRoots(target, r.Roots)
+}
+
+// pathInScratchRoots reports whether target is a clean absolute path strictly
+// inside one of roots, without a symlink at the target or in its nearest
+// existing ancestor that leads outside them.
+func pathInScratchRoots(target string, roots []string) bool {
 	if !filepath.IsAbs(target) || strings.Contains(target, "..") || filepath.Clean(target) != target {
 		return false
 	}
-	if !shellparse.PathWithin(target, r.Roots) || stringIn(target, r.Roots) {
+	if !shellparse.PathWithin(target, roots) || stringIn(target, roots) {
 		return false
 	}
 	if fi, err := os.Lstat(target); err == nil && fi.Mode()&os.ModeSymlink != 0 {
@@ -1633,7 +1640,7 @@ func (r *HeredocWrite) targetInRoots(target string) bool {
 		}
 		dir = parent
 	}
-	if !shellparse.PathWithin(dir, r.Roots) {
+	if !shellparse.PathWithin(dir, roots) {
 		// Not even the root exists yet, so nothing inside it can be a
 		// symlink; the lexical check above is the whole answer.
 		return true
@@ -1642,7 +1649,7 @@ func (r *HeredocWrite) targetInRoots(target string) bool {
 	if err != nil {
 		return false
 	}
-	return shellparse.PathWithin(real, resolvedRoots(r.Roots))
+	return shellparse.PathWithin(real, resolvedRoots(roots))
 }
 
 // resolvedRoots returns roots plus their symlink-resolved forms
