@@ -39,6 +39,18 @@ var mcpWriteTokens = map[string]bool{
 	"react": true, "duplicate": true, "load": true, "record": true, "apply": true,
 	"patch": true, "put": true, "run": true, "request": true, "authenticate": true,
 	"login": true, "logout": true, "sign": true, "pay": true, "buy": true, "order": true,
+	"purchase": true, "bind": true, "unbind": true, "attach": true, "detach": true,
+	"enable": true, "disable": true, "join": true, "leave": true, "connect": true,
+	"disconnect": true, "mark": true, "assign": true, "unassign": true, "archive": true,
+	"unarchive": true, "restore": true, "migrate": true, "sync": true, "commit": true,
+	"push": true, "fork": true, "star": true, "pin": true, "unpin": true, "mute": true,
+	"unmute": true, "block": true, "unblock": true, "subscribe": true, "unsubscribe": true,
+	"notify": true, "reply": true, "forward": true, "draft": true, "tag": true,
+	"untag": true, "label": true, "vote": true, "book": true,
+	"reserve": true, "charge": true, "refund": true, "transfer": true, "withdraw": true,
+	"deposit": true, "exec": true, "invoke": true, "call": true, "kill": true,
+	"terminate": true, "restart": true, "reboot": true, "scale": true, "rollback": true,
+	"rotate": true, "reveal": true, "impersonate": true, "elevate": true, "escalate": true,
 }
 
 // chromeFloorTools are the browser-extension tools that act inside a page or
@@ -49,7 +61,8 @@ var chromeFloorTools = map[string]bool{
 	"file_upload": true, "upload_image": true, "browser_batch": true,
 	"gif_creator": true, "resize_window": true, "switch_browser": true,
 	"select_browser": true, "read_network_requests": true,
-	"read_console_messages": true,
+	"read_console_messages": true, "read_local_storage": true,
+	"read_session_storage": true, "read_cookies": true,
 }
 
 const chromeServerPrefix = "mcp__claude-in-chrome__"
@@ -94,6 +107,12 @@ func nameTokens(s string) []string {
 		switch {
 		case r == '_' || r == '-' || r == ' ' || r == '.':
 			flush()
+		// A letter-digit boundary also splits: "delete1user" must not hide
+		// the verb. Digit runs stay together ("v2").
+		case len(cur) > 0 && unicode.IsDigit(r) != unicode.IsDigit(rs[i-1]) &&
+			(unicode.IsLetter(r) || unicode.IsDigit(r)):
+			flush()
+			cur = append(cur, r)
 		case unicode.IsUpper(r) && len(cur) > 0 &&
 			(unicode.IsLower(rs[i-1]) || (i+1 < len(rs) && unicode.IsLower(rs[i+1]))):
 			flush()

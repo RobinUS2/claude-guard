@@ -86,6 +86,12 @@ func TestMCPWriteFloor_NeverAsksTheLLM(t *testing.T) {
 		"mcp__claude-in-chrome__javascript_tool",
 		"mcp__claude-in-chrome__file_upload",
 		"mcp__claude-in-chrome__read_network_requests",
+		"mcp__claude-in-chrome__read_cookies",
+		"mcp__x__delete1user",
+		"mcp__x__enable_feature",
+		"mcp__x__attach_policy",
+		"mcp__x__bind_role",
+		"mcp__x__join_channel",
 	}
 	for _, tool := range floored {
 		t.Run(tool, func(t *testing.T) {
@@ -132,6 +138,9 @@ func TestNameTokens(t *testing.T) {
 		"slack_send_message":        {"slack", "send", "message"},
 		"list-events":               {"list", "events"},
 		"getJiraIssue":              {"get", "jira", "issue"},
+		"delete1user":               {"delete", "1", "user"},
+		"update2Agent":              {"update", "2", "agent"},
+		"list_v2_agents":            {"list", "v", "2", "agents"},
 	}
 	for in, want := range cases {
 		got := nameTokens(in)
