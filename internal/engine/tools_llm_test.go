@@ -87,6 +87,8 @@ func TestMCPWriteFloor_NeverAsksTheLLM(t *testing.T) {
 		"mcp__claude-in-chrome__file_upload",
 		"mcp__claude-in-chrome__read_network_requests",
 		"mcp__claude-in-chrome__read_cookies",
+		"mcp__claude-in-chrome__create_bookmark", // unknown future tool: fails closed
+		"mcp__claude-in-chrome__some_new_tool",
 		"mcp__x__delete1user",
 		"mcp__x__enable_feature",
 		"mcp__x__attach_policy",
@@ -139,6 +141,7 @@ func TestNameTokens(t *testing.T) {
 		"list-events":               {"list", "events"},
 		"getJiraIssue":              {"get", "jira", "issue"},
 		"delete1user":               {"delete", "1", "user"},
+		"deleteV2User":              {"delete", "v", "2", "user"},
 		"update2Agent":              {"update", "2", "agent"},
 		"list_v2_agents":            {"list", "v", "2", "agents"},
 	}

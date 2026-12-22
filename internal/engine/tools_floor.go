@@ -53,16 +53,14 @@ var mcpWriteTokens = map[string]bool{
 	"rotate": true, "reveal": true, "impersonate": true, "elevate": true, "escalate": true,
 }
 
-// chromeFloorTools are the browser-extension tools that act inside a page or
-// reach beyond reading it. Everything else on that server (navigate, read the
-// page, find, list tabs) is left to the LLM judging domain and context.
-var chromeFloorTools = map[string]bool{
-	"computer": true, "form_input": true, "javascript_tool": true,
-	"file_upload": true, "upload_image": true, "browser_batch": true,
-	"gif_creator": true, "resize_window": true, "switch_browser": true,
-	"select_browser": true, "read_network_requests": true,
-	"read_console_messages": true, "read_local_storage": true,
-	"read_session_storage": true, "read_cookies": true,
+// chromeLLMTools are the only browser-extension tools that may reach the
+// LLM: opening a page, reading it, finding an element and managing tabs. The
+// LLM then judges domain and context. Every other tool on that server (act
+// inside a page, upload, run JavaScript, read network traffic, cookies or
+// storage, and any tool added later) is floored: this list fails closed.
+var chromeLLMTools = map[string]bool{
+	"navigate": true, "read_page": true, "get_page_text": true, "find": true,
+	"tabs_context_mcp": true, "tabs_create_mcp": true, "tabs_close_mcp": true,
 }
 
 const chromeServerPrefix = "mcp__claude-in-chrome__"
@@ -74,8 +72,8 @@ func mcpWriteFloor(toolName string) (bool, string) {
 		return false, ""
 	}
 	if tool, ok := strings.CutPrefix(toolName, chromeServerPrefix); ok {
-		if chromeFloorTools[tool] {
-			return true, "browser tool that acts inside a page or reads its traffic: " + tool
+		if !chromeLLMTools[tool] {
+			return true, "browser tool outside the read-only set (acts in a page, uploads, runs code or reads traffic): " + tool
 		}
 		return false, ""
 	}
