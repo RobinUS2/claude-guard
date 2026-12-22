@@ -363,6 +363,17 @@ func (e *Engine) decideGeneric(in Input, start time.Time) Output {
 		out.Shadow.Tier2Rule = rule
 	}
 
+	// Deterministic floor: a tool whose name says it changes state or sends
+	// data goes to the permission prompt, never to the read-verb allow or the
+	// LLM. See tools_floor.go.
+	if floored, why := mcpWriteFloor(in.ToolName); floored {
+		out.Reason = why
+		out.Tier = "mcp_write_floor"
+		out.Latency = time.Since(start)
+		e.record(in, out)
+		return out
+	}
+
 	// Tier-2: MCP read-verb heuristic.
 	action := extractMCPAction(in.ToolName)
 	if action != "" {
