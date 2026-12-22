@@ -482,3 +482,7 @@ sqlite3 -readonly /private/tmp/claude-501/s/1/scratchpad/snap.db "select p.gtin 
 sqlite3 -readonly -json .data/sitegen.db ".tables"
 sqlite3 -readonly -line .data/sitegen.db "SELECT id, status FROM playbook_runs WHERE id=226;" 2>&1
 S=/private/tmp/claude-501/s/1/scratchpad; sqlite3 -readonly $S/snap.db "select optionname,count(*) from specs group by 1 limit 5;"; sqlite3 -readonly $S/snap.db ".schema specs"
+
+# --- scratchpad-cp: copy a file into the session scratch tree ---
+cp dev-snapshot.db /private/tmp/claude-501/s/1/scratchpad/snap.db
+cp -p report.pdf /private/tmp/claude-501/s/1/scratchpad/
