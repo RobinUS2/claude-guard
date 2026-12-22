@@ -573,6 +573,11 @@ func DefaultAskReminderRules() []rules.Rule {
 				"cloud-sql-proxy", "cloud_sql_proxy",
 			},
 			Reason: "Direct database access is a last resort. Prefer the Studio API or MCP tools first.",
+			// A read-only query on a local SQLite file is a dev snapshot
+			// or a tool's own state, not production: no nudge. Clients
+			// that talk to a server keep prompting, localhost included,
+			// because that can be a tunnel to production.
+			Exempt: func(c *shellparse.Call) bool { return rules.SqliteReadOnlyCall(c, false) },
 		},
 		// `make` wrappers that open a direct DB connection (e.g.
 		// `make staging-pg-proxy-bg`, `make prod-pg-shell`, `*-pg-migrate`).
@@ -1163,6 +1168,8 @@ func DefaultAllowRules() []rules.Rule {
 		ghNounVerbReadonly,
 		ghPrApprove,
 		claudeGuardReadonly,
+		// sqlite3 -readonly <file> "SELECT ...": see rules/sqlite_readonly.go.
+		&rules.SqliteReadOnly{RuleName: "sqlite-readonly"},
 		catHeredocWrite,
 		scratchpadInterpreter,
 

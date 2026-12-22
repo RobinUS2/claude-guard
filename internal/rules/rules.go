@@ -256,6 +256,9 @@ type ProgramIs struct {
 	RuleName string
 	Programs []string
 	Reason   string
+	// Exempt, when set, skips a call it returns true for. Used by the
+	// ask-reminder tier to let a provably read-only shape through.
+	Exempt func(c *shellparse.Call) bool
 }
 
 func (r *ProgramIs) Name() string { return r.RuleName }
@@ -267,6 +270,9 @@ func (r *ProgramIs) Eval(p *shellparse.Parsed) (Verdict, string) {
 			continue
 		}
 		if stringIn(c.Program, r.Programs) {
+			if r.Exempt != nil && r.Exempt(&c) {
+				continue
+			}
 			return Match, r.Reason
 		}
 	}
