@@ -475,3 +475,10 @@ cd ~/Documents/code/example && git status || true
 cd ~/Documents/code/example && grep -rhoE 'https://[a-z.]*example\.io/api' docs cmd 2>/dev/null | sort | uniq -c | sort -rn | head -5; grep -n 'json:"' pkg/database/sso*.go 2>/dev/null | head -20 || grep -rn 'type SSOProvider struct' -A25 pkg/database | grep json | head -20
 git rev-parse --abbrev-ref HEAD || git status --short
 cd /tmp/example 2>/dev/null || cd ~/Documents/code/example && git log --oneline -3
+
+# --- sqlite-readonly: read-only query on a local SQLite file ---
+sqlite3 -readonly dev-snapshot.db "select count(*) from ka_pim_products"
+sqlite3 -readonly /private/tmp/claude-501/s/1/scratchpad/snap.db "select p.gtin from ka_pim_products p join ka_pim_product_specs s on s.productid=p.id and s.code='Client_Name' where length(p.gtin)=13 limit 3;"
+sqlite3 -readonly -json .data/sitegen.db ".tables"
+sqlite3 -readonly -line .data/sitegen.db "SELECT id, status FROM playbook_runs WHERE id=226;" 2>&1
+S=/private/tmp/claude-501/s/1/scratchpad; sqlite3 -readonly $S/snap.db "select optionname,count(*) from specs group by 1 limit 5;"; sqlite3 -readonly $S/snap.db ".schema specs"
