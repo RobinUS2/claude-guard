@@ -2,6 +2,7 @@ package stop
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"sync"
 	"time"
@@ -41,7 +42,13 @@ func (s *shellContext) Run(cmd string) (string, error) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), s.timeout)
 	defer cancel()
-	raw, err := exec.CommandContext(ctx, "sh", "-c", cmd).Output()
+	c := exec.CommandContext(ctx, "sh", "-c", cmd)
+	// The rules only read git state, under a short timeout that ends in SIGKILL.
+	// With optional locks on, `git status` takes index.lock to refresh the index,
+	// and a kill inside that window orphans a 0-byte lock in the session's
+	// worktree that blocks every later commit there. Read-only, so never lock.
+	c.Env = append(os.Environ(), "GIT_OPTIONAL_LOCKS=0")
+	raw, err := c.Output()
 	r := shellResult{out: string(raw), err: err}
 
 	s.mu.Lock()
